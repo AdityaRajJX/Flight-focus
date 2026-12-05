@@ -164,15 +164,31 @@ function prepareGltfPlane(root: THREE.Object3D): THREE.Group {
   const center = box.getCenter(new THREE.Vector3())
   model.position.sub(center)
   holder.add(model)
+  // Authored silver/dark paints disappear on night Earth — force a bright airliner read.
   holder.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = false
-      obj.receiveShadow = false
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
-      for (const mat of mats) {
-        if (mat && 'map' in mat && mat.map) {
-          mat.map.colorSpace = THREE.SRGBColorSpace
+    if (!(obj instanceof THREE.Mesh)) return
+    obj.castShadow = false
+    obj.receiveShadow = false
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+    for (const mat of mats) {
+      if (!mat) continue
+      if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+        mat.color.set('#f4f7fa')
+        mat.map = null
+        mat.emissiveMap = null
+        mat.emissive.set('#e8eef4')
+        mat.emissiveIntensity = 0.55
+        mat.metalness = 0.18
+        mat.roughness = 0.42
+        mat.envMapIntensity = 1.1
+        mat.needsUpdate = true
+      } else if (mat instanceof THREE.MeshBasicMaterial || mat instanceof THREE.MeshLambertMaterial || mat instanceof THREE.MeshPhongMaterial) {
+        mat.color.set('#f4f7fa')
+        if ('map' in mat) mat.map = null
+        if ('emissive' in mat && mat.emissive) {
+          mat.emissive.set('#e8eef4')
         }
+        mat.needsUpdate = true
       }
     }
   })
