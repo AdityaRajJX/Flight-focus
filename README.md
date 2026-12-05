@@ -65,7 +65,7 @@ Major hubs / international / primary city airports — not every airstrip.
 
 ## Attribution
 
-- **Earth textures** — Blue Marble / topology samples via [three-globe](https://github.com/vasturiano/three-globe) examples on jsDelivr (procedural fallback if the CDN is unreachable)
+- **Earth textures** — Blue Marble / topology / night-lights samples via [three-globe](https://github.com/vasturiano/three-globe) examples on jsDelivr (NASA Black Marble–style emissive on dark theme only; procedural fallback if the CDN is unreachable)
 - **Map fallback** — © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors when the Leaflet module is mounted
 - **Fonts** — [Syne](https://fonts.google.com/specimen/Syne) & [Figtree](https://fonts.google.com/specimen/Figtree) via Google Fonts
 
