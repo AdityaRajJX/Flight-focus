@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Airport } from '../data/airports'
 import type { FlightPhase } from '../hooks/useFlightSession'
 import {
@@ -10,6 +11,19 @@ import {
   routeFrame,
 } from '../lib/globeMath'
 import { interpolateGreatCircle } from '../lib/geo'
+
+/** Served from Vite `public/` — custom airliner for the globe hop. */
+const PLANE_MODEL_URL = '/models/plane.glb'
+/**
+ * Local length after fit (matches procedural fuselage ~4.7u).
+ * `placePlane` then multiplies by ~1.2, so the craft reads clearly on a R=100 globe.
+ */
+const PLANE_MODEL_TARGET_LENGTH = 4.7
+/**
+ * GLB nose is +Z, wings ±X, Y-up. Procedural basis uses local +X as forward —
+ * rotate +90° about Y so +Z → +X.
+ */
+const PLANE_MODEL_YAW = Math.PI / 2
 
 type FocusGlobeProps = {
   fromAirport: Airport | undefined
@@ -132,6 +146,48 @@ function createPlaneMesh(accent: string): THREE.Group {
 
   group.scale.setScalar(1.2)
   return group
+}
+
+/** Fit custom GLB so nose follows route heading (+X local) at procedural visual weight. */
+function prepareGltfPlane(root: THREE.Object3D): THREE.Group {
+  const holder = new THREE.Group()
+  const model = root
+  model.rotation.y = PLANE_MODEL_YAW
+  model.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(model)
+  const size = box.getSize(new THREE.Vector3())
+  const longest = Math.max(size.x, size.y, size.z, 1e-6)
+  model.scale.setScalar(PLANE_MODEL_TARGET_LENGTH / longest)
+  // Recenter after scale so altitude/heading pivots stay on the craft.
+  model.updateMatrixWorld(true)
+  box.setFromObject(model)
+  const center = box.getCenter(new THREE.Vector3())
+  model.position.sub(center)
+  holder.add(model)
+  holder.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = false
+      obj.receiveShadow = false
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+      for (const mat of mats) {
+        if (mat && 'map' in mat && mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace
+        }
+      }
+    }
+  })
+  return holder
+}
+
+function disposeObject3D(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      obj.geometry?.dispose?.()
+      const mat = obj.material
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+      else mat?.dispose?.()
+    }
+  })
 }
 
 function createContrail(accent: string): THREE.Line {
@@ -396,12 +452,45 @@ export function FocusGlobe({
     let routeGlow: THREE.Mesh | null = null
     let fromMarker: THREE.Mesh | null = null
     let toMarker: THREE.Mesh | null = null
-    const plane = createPlaneMesh(accent)
+    let running = true
+    let plane: THREE.Object3D = createPlaneMesh(accent)
+    let usingGltfPlane = false
     plane.visible = false
     // Plane stays in world space so earth drift doesn't shear orientation mid-frame.
     scene.add(plane)
     const contrail = createContrail(accent)
     scene.add(contrail)
+
+    const swapPlaneVisual = (next: THREE.Object3D) => {
+      next.position.copy(plane.position)
+      next.quaternion.copy(plane.quaternion)
+      next.scale.copy(plane.scale)
+      next.visible = plane.visible
+      scene.remove(plane)
+      disposeObject3D(plane)
+      plane = next
+      scene.add(plane)
+    }
+
+    // Prefer custom GLB; keep procedural mesh if load fails or unmount races.
+    const gltfLoader = new GLTFLoader()
+    gltfLoader.load(
+      PLANE_MODEL_URL,
+      (gltf) => {
+        if (!running || usingGltfPlane) return
+        try {
+          const fitted = prepareGltfPlane(gltf.scene)
+          swapPlaneVisual(fitted)
+          usingGltfPlane = true
+        } catch {
+          /* keep procedural */
+        }
+      },
+      undefined,
+      () => {
+        /* keep procedural fallback */
+      },
+    )
 
     const resetContrail = () => {
       contrail.userData.points = []
@@ -455,14 +544,17 @@ export function FocusGlobe({
       ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.09
       if (earthMat.bumpMap) earthMat.bumpScale = dark ? 1.7 : 1.45
       applyCityLights(dark)
-      plane.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-          if (obj.material.emissive && obj.material.color.getHexString() !== 'f4f7fa') {
-            obj.material.color.set(accent)
-            obj.material.emissive.set(accent)
+      // Procedural plane follows theme accent; custom GLB keeps authored materials.
+      if (!usingGltfPlane) {
+        plane.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+            if (obj.material.emissive && obj.material.color.getHexString() !== 'f4f7fa') {
+              obj.material.color.set(accent)
+              obj.material.emissive.set(accent)
+            }
           }
-        }
-      })
+        })
+      }
       if (routeTube?.material instanceof THREE.MeshBasicMaterial) routeTube.material.color.set(accent)
       if (routeGlow?.material instanceof THREE.MeshBasicMaterial) routeGlow.material.color.set(accent)
       if (contrail.material instanceof THREE.LineBasicMaterial) contrail.material.color.set(accent)
@@ -566,7 +658,6 @@ export function FocusGlobe({
     let routeKey = `${fromRef.current?.code ?? ''}:${toRef.current?.code ?? ''}`
     let themeKey = themeRef.current
     let raf = 0
-    let running = true
     let lastFrame = performance.now()
 
     const resize = () => {
