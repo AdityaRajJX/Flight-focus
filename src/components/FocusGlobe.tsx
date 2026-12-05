@@ -24,17 +24,9 @@ const EARTH_TEXTURE_URL =
   'https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-blue-marble.jpg'
 const EARTH_BUMP_URL =
   'https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-topology.png'
-/** NASA Black Marble–style night lights (three-globe sample; free CDN). */
+/** NASA Black Marble–style night lights (three-globe sample; free CDN). Dark theme only. */
 const EARTH_NIGHT_URL =
   'https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-night.jpg'
-
-/**
- * Experimental city lights on dark theme only.
- * Flip to false (or set VITE_CITY_LIGHTS=0) to disable without reverting the branch.
- * Baseline tag: `pre-city-lights` → SHA 309d9acc431ac2de720481a3949ff3144ef89c8f
- */
-const CITY_LIGHTS_ENABLED =
-  import.meta.env.VITE_CITY_LIGHTS !== '0' && import.meta.env.VITE_CITY_LIGHTS !== 'false'
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -266,15 +258,14 @@ export function FocusGlobe({
     renderer.toneMappingExposure = dark ? 1.1 : 1.14
     mount.appendChild(renderer.domElement)
 
-    const lightsOnStart = CITY_LIGHTS_ENABLED && dark
     const ambient = new THREE.AmbientLight(
       dark ? 0x141a24 : 0x1a2230,
-      lightsOnStart ? 0.14 : dark ? 0.2 : 0.24,
+      dark ? 0.14 : 0.24,
     )
     scene.add(ambient)
     const hemi = new THREE.HemisphereLight(dark ? 0x8aa0bc : 0xa8b8cc, dark ? 0x0c1218 : 0x101820, dark ? 0.42 : 0.5)
     scene.add(hemi)
-    const sun = new THREE.DirectionalLight(0xfff1dc, lightsOnStart ? 1.28 : dark ? 1.55 : 1.72)
+    const sun = new THREE.DirectionalLight(0xfff1dc, dark ? 1.28 : 1.72)
     sun.position.set(160, 130, 70)
     scene.add(sun)
     const fill = new THREE.DirectionalLight(0x6a90c8, dark ? 0.28 : 0.2)
@@ -283,7 +274,7 @@ export function FocusGlobe({
     const rim = new THREE.DirectionalLight(0xc8d8ee, dark ? 0.38 : 0.28)
     rim.position.set(-40, 80, -160)
     scene.add(rim)
-    if (lightsOnStart) renderer.toneMappingExposure = 1.02
+    if (dark) renderer.toneMappingExposure = 1.02
 
     const stars = createStarfield(dark, coarse)
     scene.add(stars)
@@ -303,24 +294,19 @@ export function FocusGlobe({
     earthGroup.add(earth)
 
     let nightLightsTex: THREE.Texture | null = null
+    /** City lights are the dark-theme product look; light theme clears emissive. */
     const applyCityLights = (enabled: boolean) => {
-      if (!CITY_LIGHTS_ENABLED || !nightLightsTex) {
+      if (!enabled || !nightLightsTex) {
         earthMat.emissiveMap = null
         earthMat.emissive.set('#000000')
         earthMat.emissiveIntensity = 0
         earthMat.needsUpdate = true
         return
       }
-      if (enabled) {
-        earthMat.emissiveMap = nightLightsTex
-        earthMat.emissive.set('#ffffff')
-        // Warm city glow without washing the Blue Marble albedo.
-        earthMat.emissiveIntensity = coarse ? 1.35 : 1.55
-      } else {
-        earthMat.emissiveMap = null
-        earthMat.emissive.set('#000000')
-        earthMat.emissiveIntensity = 0
-      }
+      earthMat.emissiveMap = nightLightsTex
+      earthMat.emissive.set('#ffffff')
+      // Warm city glow without washing the Blue Marble albedo.
+      earthMat.emissiveIntensity = coarse ? 1.35 : 1.55
       earthMat.needsUpdate = true
     }
 
@@ -386,22 +372,20 @@ export function FocusGlobe({
         /* optional */
       },
     )
-    if (CITY_LIGHTS_ENABLED) {
-      const bindNight = (tex: THREE.Texture) => {
-        tex.colorSpace = THREE.SRGBColorSpace
-        tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
-        nightLightsTex = tex
-        applyCityLights(dark)
-      }
-      loader.load(
-        EARTH_NIGHT_URL,
-        bindNight,
-        undefined,
-        () => {
-          bindNight(createProceduralNightLights())
-        },
-      )
+    const bindNight = (tex: THREE.Texture) => {
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
+      nightLightsTex = tex
+      applyCityLights(dark)
     }
+    loader.load(
+      EARTH_NIGHT_URL,
+      bindNight,
+      undefined,
+      () => {
+        bindNight(createProceduralNightLights())
+      },
+    )
     // Reveal even if texture load hangs (offline / blocked CDN).
     window.setTimeout(revealGlobe, 1800)
 
@@ -455,14 +439,13 @@ export function FocusGlobe({
       const nextSpace = spaceBackdrop(dark)
       scene.background = new THREE.Color(nextSpace.bg)
       scene.fog = new THREE.FogExp2(nextSpace.bg, nextSpace.fogDensity)
-      // Slightly cooler exposure in dark when city lights are on so emissive cities read.
-      const lightsOn = CITY_LIGHTS_ENABLED && dark
-      renderer.toneMappingExposure = lightsOn ? 1.02 : dark ? 1.1 : 1.14
+      // Cooler exposure in dark so emissive city lights read clearly.
+      renderer.toneMappingExposure = dark ? 1.02 : 1.14
       hemi.intensity = dark ? 0.42 : 0.5
-      sun.intensity = lightsOn ? 1.28 : dark ? 1.55 : 1.72
+      sun.intensity = dark ? 1.28 : 1.72
       fill.intensity = dark ? 0.28 : 0.2
       rim.intensity = dark ? 0.38 : 0.28
-      ambient.intensity = lightsOn ? 0.14 : dark ? 0.2 : 0.24
+      ambient.intensity = dark ? 0.14 : 0.24
       const starMat = stars.material as THREE.PointsMaterial
       starMat.opacity = dark ? 0.88 : 0.72
       starMat.size = dark ? 1.25 : 1.05

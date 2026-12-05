@@ -18,7 +18,7 @@ A focus ritual that feels like flying: pick two airports, watch a great-circle a
 
 ## Why it feels different
 
-- **Globe-first journey** — Three.js Earth with Blue Marble textures, atmosphere limb, headed plane, and a soft contrail while you fly
+- **Globe-first journey** — Three.js Earth with Blue Marble textures, dark-theme city lights, atmosphere limb, headed plane, and a soft contrail while you fly
 - **Minimised flying chrome** — after Fly, controls collapse to route + timer + Pause/Stop so the hop stays primary; Details expands stats
 - **Focus lengths that finish** — 25 / 50 / 90 minutes, plus **Route** (cruise scaled into a 20–90m band)
 - **~762 major airports** across 235 countries — ranked search, favorites, recents, worldwide finder
