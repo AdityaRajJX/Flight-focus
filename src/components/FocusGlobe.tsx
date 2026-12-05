@@ -125,6 +125,47 @@ function createContrail(accent: string): THREE.Line {
   return line
 }
 
+/** Deep-space backdrop colors — no sky-blue wash behind the globe. */
+function spaceBackdrop(dark: boolean): { bg: string; fogDensity: number } {
+  return dark
+    ? { bg: '#05070c', fogDensity: 0.0009 }
+    : { bg: '#0a1018', fogDensity: 0.001 }
+}
+
+/** Lightweight star Points — vertex colors, no sprites / particle systems. */
+function createStarfield(dark: boolean, coarse: boolean): THREE.Points {
+  const count = coarse ? (dark ? 640 : 480) : dark ? 1100 : 820
+  const positions = new Float32Array(count * 3)
+  const colors = new Float32Array(count * 3)
+  const dir = new THREE.Vector3()
+  for (let i = 0; i < count; i += 1) {
+    dir.randomDirection().multiplyScalar(560 + Math.random() * 460)
+    positions[i * 3] = dir.x
+    positions[i * 3 + 1] = dir.y
+    positions[i * 3 + 2] = dir.z
+    const bright = 0.72 + Math.random() * 0.28
+    // Mostly cool-white; a few faint blue-white pinpricks for depth.
+    const cool = Math.random() > 0.82
+    colors[i * 3] = bright * (cool ? 0.82 : 1)
+    colors[i * 3 + 1] = bright * (cool ? 0.9 : 0.98)
+    colors[i * 3 + 2] = bright
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  const material = new THREE.PointsMaterial({
+    size: dark ? 1.25 : 1.05,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: dark ? 0.88 : 0.72,
+    vertexColors: true,
+    depthWrite: false,
+  })
+  const stars = new THREE.Points(geometry, material)
+  stars.frustumCulled = false
+  return stars
+}
+
 function markerMesh(color: string): THREE.Mesh {
   return new THREE.Mesh(
     new THREE.SphereGeometry(0.9, 18, 18),
@@ -171,8 +212,9 @@ export function FocusGlobe({
     let accent = dark ? '#E8A35A' : '#C4783A'
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color(dark ? '#060a0f' : '#b4c4d4')
-    scene.fog = new THREE.FogExp2(dark ? '#060a0f' : '#b4c4d4', dark ? 0.0016 : 0.0014)
+    const space = spaceBackdrop(dark)
+    scene.background = new THREE.Color(space.bg)
+    scene.fog = new THREE.FogExp2(space.bg, space.fogDensity)
 
     const camera = new THREE.PerspectiveCamera(coarse ? 46 : 40, 1, 0.1, 2000)
     camera.position.set(0, 36, 270)
@@ -185,37 +227,24 @@ export function FocusGlobe({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = dark ? 1.08 : 1.16
+    renderer.toneMappingExposure = dark ? 1.1 : 1.14
     mount.appendChild(renderer.domElement)
 
-    const ambient = new THREE.AmbientLight(dark ? 0x1a2430 : 0xb8c8d8, dark ? 0.22 : 0.28)
+    const ambient = new THREE.AmbientLight(dark ? 0x141a24 : 0x1a2230, dark ? 0.2 : 0.24)
     scene.add(ambient)
-    const hemi = new THREE.HemisphereLight(dark ? 0x9eb6d4 : 0xe8f0f8, dark ? 0x1a2430 : 0x8aa0b4, dark ? 0.48 : 0.68)
+    const hemi = new THREE.HemisphereLight(dark ? 0x8aa0bc : 0xa8b8cc, dark ? 0x0c1218 : 0x101820, dark ? 0.42 : 0.5)
     scene.add(hemi)
-    const sun = new THREE.DirectionalLight(0xfff1dc, dark ? 1.55 : 1.85)
+    const sun = new THREE.DirectionalLight(0xfff1dc, dark ? 1.55 : 1.72)
     sun.position.set(160, 130, 70)
     scene.add(sun)
-    const fill = new THREE.DirectionalLight(0x7eb6ff, dark ? 0.34 : 0.22)
+    const fill = new THREE.DirectionalLight(0x6a90c8, dark ? 0.28 : 0.2)
     fill.position.set(-140, -20, -120)
     scene.add(fill)
-    const rim = new THREE.DirectionalLight(0xd4e8ff, dark ? 0.42 : 0.3)
+    const rim = new THREE.DirectionalLight(0xc8d8ee, dark ? 0.38 : 0.28)
     rim.position.set(-40, 80, -160)
     scene.add(rim)
 
-    const stars = new THREE.Points(
-      new THREE.BufferGeometry().setFromPoints(
-        Array.from({ length: dark ? (coarse ? 500 : 1000) : 180 }, () =>
-          new THREE.Vector3().randomDirection().multiplyScalar(580 + Math.random() * 420),
-        ),
-      ),
-      new THREE.PointsMaterial({
-        color: dark ? 0xdde8ff : 0xffffff,
-        size: dark ? 1.15 : 0.65,
-        sizeAttenuation: true,
-        transparent: true,
-        opacity: dark ? 0.78 : 0.28,
-      }),
-    )
+    const stars = createStarfield(dark, coarse)
     scene.add(stars)
 
     const earthGroup = new THREE.Group()
@@ -233,9 +262,9 @@ export function FocusGlobe({
     const atmosphere = new THREE.Mesh(
       new THREE.SphereGeometry(GLOBE_RADIUS * 1.045, coarse ? 32 : 48, coarse ? 32 : 48),
       new THREE.MeshBasicMaterial({
-        color: dark ? '#5b8fb8' : '#9fd0ef',
+        color: dark ? '#5b8fb8' : '#7eb0d0',
         transparent: true,
-        opacity: dark ? 0.16 : 0.2,
+        opacity: dark ? 0.16 : 0.14,
         side: THREE.BackSide,
         depthWrite: false,
       }),
@@ -246,9 +275,9 @@ export function FocusGlobe({
     const limb = new THREE.Mesh(
       new THREE.SphereGeometry(GLOBE_RADIUS * 1.018, coarse ? 32 : 48, coarse ? 32 : 48),
       new THREE.MeshBasicMaterial({
-        color: dark ? '#8eb8d8' : '#c8e4f6',
+        color: dark ? '#8eb8d8' : '#a8cce4',
         transparent: true,
-        opacity: dark ? 0.08 : 0.1,
+        opacity: dark ? 0.08 : 0.09,
         depthWrite: false,
       }),
     )
@@ -342,19 +371,22 @@ export function FocusGlobe({
     const applyTheme = (next: 'light' | 'dark') => {
       dark = next === 'dark'
       accent = dark ? '#E8A35A' : '#C4783A'
-      scene.background = new THREE.Color(dark ? '#060a0f' : '#b4c4d4')
-      scene.fog = new THREE.FogExp2(dark ? '#060a0f' : '#b4c4d4', dark ? 0.0016 : 0.0014)
-      renderer.toneMappingExposure = dark ? 1.08 : 1.16
-      hemi.intensity = dark ? 0.48 : 0.68
-      sun.intensity = dark ? 1.55 : 1.85
-      fill.intensity = dark ? 0.34 : 0.22
-      rim.intensity = dark ? 0.42 : 0.3
-      ambient.intensity = dark ? 0.22 : 0.28
-      ;(stars.material as THREE.PointsMaterial).opacity = dark ? 0.78 : 0.28
-      ;(atmosphere.material as THREE.MeshBasicMaterial).color.set(dark ? '#5b8fb8' : '#9fd0ef')
-      ;(atmosphere.material as THREE.MeshBasicMaterial).opacity = dark ? 0.16 : 0.2
-      ;(limb.material as THREE.MeshBasicMaterial).color.set(dark ? '#8eb8d8' : '#c8e4f6')
-      ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.1
+      const nextSpace = spaceBackdrop(dark)
+      scene.background = new THREE.Color(nextSpace.bg)
+      scene.fog = new THREE.FogExp2(nextSpace.bg, nextSpace.fogDensity)
+      renderer.toneMappingExposure = dark ? 1.1 : 1.14
+      hemi.intensity = dark ? 0.42 : 0.5
+      sun.intensity = dark ? 1.55 : 1.72
+      fill.intensity = dark ? 0.28 : 0.2
+      rim.intensity = dark ? 0.38 : 0.28
+      ambient.intensity = dark ? 0.2 : 0.24
+      const starMat = stars.material as THREE.PointsMaterial
+      starMat.opacity = dark ? 0.88 : 0.72
+      starMat.size = dark ? 1.25 : 1.05
+      ;(atmosphere.material as THREE.MeshBasicMaterial).color.set(dark ? '#5b8fb8' : '#7eb0d0')
+      ;(atmosphere.material as THREE.MeshBasicMaterial).opacity = dark ? 0.16 : 0.14
+      ;(limb.material as THREE.MeshBasicMaterial).color.set(dark ? '#8eb8d8' : '#a8cce4')
+      ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.09
       plane.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
           if (obj.material.emissive && obj.material.color.getHexString() !== 'f4f7fa') {
@@ -494,8 +526,9 @@ export function FocusGlobe({
       lastX = event.clientX
       lastY = event.clientY
       const sens = coarse ? 0.0075 : 0.005
+      // Match OrbitControls: finger/mouse direction pulls the globe (natural grab).
       spherical.theta -= dx * sens
-      spherical.phi = Math.min(Math.PI - 0.2, Math.max(0.25, spherical.phi + dy * sens))
+      spherical.phi = Math.min(Math.PI - 0.2, Math.max(0.25, spherical.phi - dy * sens))
       desiredCam.setFromSpherical(spherical)
       orbitResumeAt = performance.now() + 2200
     }
