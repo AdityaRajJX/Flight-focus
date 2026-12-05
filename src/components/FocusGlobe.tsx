@@ -1,0 +1,665 @@
+import { useEffect, useRef } from 'react'
+import * as THREE from 'three'
+import type { Airport } from '../data/airports'
+import type { FlightPhase } from '../hooks/useFlightSession'
+import {
+  GLOBE_RADIUS,
+  airportToVector3,
+  greatCircleVectors,
+  latLonToVector3,
+  routeFrame,
+} from '../lib/globeMath'
+import { interpolateGreatCircle } from '../lib/geo'
+
+type FocusGlobeProps = {
+  fromAirport: Airport | undefined
+  toAirport: Airport | undefined
+  planeProgress: number
+  theme: 'light' | 'dark'
+  phase?: FlightPhase
+  isPaused?: boolean
+}
+
+const EARTH_TEXTURE_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-blue-marble.jpg'
+const EARTH_BUMP_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-topology.png'
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function isCoarsePointer(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+}
+
+function createProceduralEarthTexture(dark: boolean): THREE.CanvasTexture {
+  const size = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const ocean = dark ? '#0c2a3a' : '#1a5f7a'
+  const land = dark ? '#2f5a48' : '#3d7a5c'
+  ctx.fillStyle = ocean
+  ctx.fillRect(0, 0, size, size)
+  ctx.fillStyle = land
+  for (let i = 0; i < 48; i += 1) {
+    const x = (Math.sin(i * 12.1) * 0.5 + 0.5) * size
+    const y = (Math.cos(i * 7.7) * 0.5 + 0.5) * size
+    const r = 18 + (i % 7) * 6
+    ctx.beginPath()
+    ctx.ellipse(x, y, r * 1.6, r, i, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function createPlaneMesh(accent: string): THREE.Group {
+  const group = new THREE.Group()
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: accent,
+    metalness: 0.48,
+    roughness: 0.32,
+    emissive: accent,
+    emissiveIntensity: 0.12,
+  })
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: '#f4f7fa',
+    metalness: 0.28,
+    roughness: 0.36,
+  })
+
+  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 2.8, 6, 12), bodyMat)
+  fuselage.rotation.z = Math.PI / 2
+  group.add(fuselage)
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.1, 12), bodyMat)
+  nose.rotation.z = -Math.PI / 2
+  nose.position.x = 2.1
+  group.add(nose)
+
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 4.4), accentMat)
+  wing.position.set(0.1, 0, 0)
+  group.add(wing)
+
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 1.6), accentMat)
+  tail.position.set(-1.5, 0.15, 0)
+  group.add(tail)
+
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.1, 0.1), bodyMat)
+  fin.position.set(-1.55, 0.7, 0)
+  group.add(fin)
+
+  // Soft shadow disc under the plane for altitude read.
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(1.8, 24),
+    new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.18, depthWrite: false }),
+  )
+  shadow.rotation.x = -Math.PI / 2
+  shadow.position.y = -1.2
+  group.add(shadow)
+
+  group.scale.setScalar(1.2)
+  return group
+}
+
+function createContrail(accent: string): THREE.Line {
+  const maxPoints = 28
+  const positions = new Float32Array(maxPoints * 3)
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setDrawRange(0, 0)
+  const material = new THREE.LineBasicMaterial({
+    color: accent,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  })
+  const line = new THREE.Line(geometry, material)
+  line.frustumCulled = false
+  line.visible = false
+  line.userData = { maxPoints, points: [] as THREE.Vector3[] }
+  return line
+}
+
+function markerMesh(color: string): THREE.Mesh {
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(0.9, 18, 18),
+    new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.32,
+      roughness: 0.4,
+      metalness: 0.1,
+    }),
+  )
+}
+
+export function FocusGlobe({
+  fromAirport,
+  toAirport,
+  planeProgress,
+  theme,
+  phase = 'ready',
+  isPaused = false,
+}: FocusGlobeProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null)
+  const progressRef = useRef(planeProgress)
+  const displayProgressRef = useRef(planeProgress)
+  const themeRef = useRef(theme)
+  const phaseRef = useRef(phase)
+  const pausedRef = useRef(isPaused)
+  const fromRef = useRef(fromAirport)
+  const toRef = useRef(toAirport)
+  progressRef.current = planeProgress
+  themeRef.current = theme
+  phaseRef.current = phase
+  pausedRef.current = isPaused
+  fromRef.current = fromAirport
+  toRef.current = toAirport
+
+  useEffect(() => {
+    const mount = mountRef.current
+    if (!mount) return
+
+    const reduced = prefersReducedMotion()
+    const coarse = isCoarsePointer()
+    let dark = themeRef.current === 'dark'
+    let accent = dark ? '#E8A35A' : '#C4783A'
+
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color(dark ? '#060a0f' : '#b4c4d4')
+    scene.fog = new THREE.FogExp2(dark ? '#060a0f' : '#b4c4d4', dark ? 0.0016 : 0.0014)
+
+    const camera = new THREE.PerspectiveCamera(coarse ? 46 : 40, 1, 0.1, 2000)
+    camera.position.set(0, 36, 270)
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !coarse,
+      alpha: false,
+      powerPreference: 'high-performance',
+    })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2))
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = dark ? 1.08 : 1.16
+    mount.appendChild(renderer.domElement)
+
+    const ambient = new THREE.AmbientLight(dark ? 0x1a2430 : 0xb8c8d8, dark ? 0.22 : 0.28)
+    scene.add(ambient)
+    const hemi = new THREE.HemisphereLight(dark ? 0x9eb6d4 : 0xe8f0f8, dark ? 0x1a2430 : 0x8aa0b4, dark ? 0.48 : 0.68)
+    scene.add(hemi)
+    const sun = new THREE.DirectionalLight(0xfff1dc, dark ? 1.55 : 1.85)
+    sun.position.set(160, 130, 70)
+    scene.add(sun)
+    const fill = new THREE.DirectionalLight(0x7eb6ff, dark ? 0.34 : 0.22)
+    fill.position.set(-140, -20, -120)
+    scene.add(fill)
+    const rim = new THREE.DirectionalLight(0xd4e8ff, dark ? 0.42 : 0.3)
+    rim.position.set(-40, 80, -160)
+    scene.add(rim)
+
+    const stars = new THREE.Points(
+      new THREE.BufferGeometry().setFromPoints(
+        Array.from({ length: dark ? (coarse ? 500 : 1000) : 180 }, () =>
+          new THREE.Vector3().randomDirection().multiplyScalar(580 + Math.random() * 420),
+        ),
+      ),
+      new THREE.PointsMaterial({
+        color: dark ? 0xdde8ff : 0xffffff,
+        size: dark ? 1.15 : 0.65,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: dark ? 0.78 : 0.28,
+      }),
+    )
+    scene.add(stars)
+
+    const earthGroup = new THREE.Group()
+    scene.add(earthGroup)
+
+    const earthMat = new THREE.MeshStandardMaterial({
+      color: dark ? '#1a3344' : '#2a6f86',
+      roughness: 0.78,
+      metalness: 0.08,
+    })
+    const sphereSegs = coarse ? 48 : 72
+    const earth = new THREE.Mesh(new THREE.SphereGeometry(GLOBE_RADIUS, sphereSegs, sphereSegs), earthMat)
+    earthGroup.add(earth)
+
+    const atmosphere = new THREE.Mesh(
+      new THREE.SphereGeometry(GLOBE_RADIUS * 1.045, coarse ? 32 : 48, coarse ? 32 : 48),
+      new THREE.MeshBasicMaterial({
+        color: dark ? '#5b8fb8' : '#9fd0ef',
+        transparent: true,
+        opacity: dark ? 0.16 : 0.2,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+    )
+    earthGroup.add(atmosphere)
+
+    // Soft limb glow — reads as atmosphere edge without a second shader pass.
+    const limb = new THREE.Mesh(
+      new THREE.SphereGeometry(GLOBE_RADIUS * 1.018, coarse ? 32 : 48, coarse ? 32 : 48),
+      new THREE.MeshBasicMaterial({
+        color: dark ? '#8eb8d8' : '#c8e4f6',
+        transparent: true,
+        opacity: dark ? 0.08 : 0.1,
+        depthWrite: false,
+      }),
+    )
+    earthGroup.add(limb)
+
+    renderer.domElement.style.opacity = '0'
+    renderer.domElement.style.transition = reduced ? 'none' : 'opacity 0.7s ease'
+
+    const revealGlobe = () => {
+      renderer.domElement.style.opacity = '1'
+    }
+
+    const loader = new THREE.TextureLoader()
+    loader.load(
+      EARTH_TEXTURE_URL,
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace
+        texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
+        earthMat.map = texture
+        earthMat.color.set('#ffffff')
+        earthMat.needsUpdate = true
+        revealGlobe()
+      },
+      undefined,
+      () => {
+        earthMat.map = createProceduralEarthTexture(dark)
+        earthMat.color.set('#ffffff')
+        earthMat.needsUpdate = true
+        revealGlobe()
+      },
+    )
+    loader.load(
+      EARTH_BUMP_URL,
+      (bump) => {
+        earthMat.bumpMap = bump
+        earthMat.bumpScale = dark ? 1.7 : 1.45
+        earthMat.needsUpdate = true
+      },
+      undefined,
+      () => {
+        /* optional */
+      },
+    )
+    // Reveal even if texture load hangs (offline / blocked CDN).
+    window.setTimeout(revealGlobe, 1800)
+
+    const routeGroup = new THREE.Group()
+    earthGroup.add(routeGroup)
+
+    let routeTube: THREE.Mesh | null = null
+    let routeGlow: THREE.Mesh | null = null
+    let fromMarker: THREE.Mesh | null = null
+    let toMarker: THREE.Mesh | null = null
+    const plane = createPlaneMesh(accent)
+    plane.visible = false
+    // Plane stays in world space so earth drift doesn't shear orientation mid-frame.
+    scene.add(plane)
+    const contrail = createContrail(accent)
+    scene.add(contrail)
+
+    const resetContrail = () => {
+      contrail.userData.points = []
+      contrail.geometry.setDrawRange(0, 0)
+      contrail.visible = false
+    }
+
+    const pushContrail = (pos: THREE.Vector3) => {
+      if (reduced) return
+      const maxPoints = contrail.userData.maxPoints as number
+      const points = contrail.userData.points as THREE.Vector3[]
+      points.push(pos.clone())
+      if (points.length > maxPoints) points.shift()
+      const attr = contrail.geometry.getAttribute('position') as THREE.BufferAttribute
+      for (let i = 0; i < points.length; i += 1) {
+        attr.setXYZ(i, points[i].x, points[i].y, points[i].z)
+      }
+      attr.needsUpdate = true
+      contrail.geometry.setDrawRange(0, points.length)
+      contrail.visible = phaseRef.current === 'flying' && points.length > 1
+    }
+
+    const cameraTarget = new THREE.Vector3()
+    const desiredCam = new THREE.Vector3(0, 36, 270)
+    const spherical = new THREE.Spherical(270, 1.15, 0.2)
+    let userOrbiting = false
+    let orbitResumeAt = 0
+    let pointerId: number | null = null
+    let lastX = 0
+    let lastY = 0
+
+    const applyTheme = (next: 'light' | 'dark') => {
+      dark = next === 'dark'
+      accent = dark ? '#E8A35A' : '#C4783A'
+      scene.background = new THREE.Color(dark ? '#060a0f' : '#b4c4d4')
+      scene.fog = new THREE.FogExp2(dark ? '#060a0f' : '#b4c4d4', dark ? 0.0016 : 0.0014)
+      renderer.toneMappingExposure = dark ? 1.08 : 1.16
+      hemi.intensity = dark ? 0.48 : 0.68
+      sun.intensity = dark ? 1.55 : 1.85
+      fill.intensity = dark ? 0.34 : 0.22
+      rim.intensity = dark ? 0.42 : 0.3
+      ambient.intensity = dark ? 0.22 : 0.28
+      ;(stars.material as THREE.PointsMaterial).opacity = dark ? 0.78 : 0.28
+      ;(atmosphere.material as THREE.MeshBasicMaterial).color.set(dark ? '#5b8fb8' : '#9fd0ef')
+      ;(atmosphere.material as THREE.MeshBasicMaterial).opacity = dark ? 0.16 : 0.2
+      ;(limb.material as THREE.MeshBasicMaterial).color.set(dark ? '#8eb8d8' : '#c8e4f6')
+      ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.1
+      plane.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          if (obj.material.emissive && obj.material.color.getHexString() !== 'f4f7fa') {
+            obj.material.color.set(accent)
+            obj.material.emissive.set(accent)
+          }
+        }
+      })
+      if (routeTube?.material instanceof THREE.MeshBasicMaterial) routeTube.material.color.set(accent)
+      if (routeGlow?.material instanceof THREE.MeshBasicMaterial) routeGlow.material.color.set(accent)
+      if (contrail.material instanceof THREE.LineBasicMaterial) contrail.material.color.set(accent)
+    }
+
+    const frameRoute = (from: Airport, to: Airport, instant = false) => {
+      const { mid, angularSpan } = routeFrame(from, to)
+      const distance = GLOBE_RADIUS + (coarse ? 135 : 118) + angularSpan * (coarse ? 100 : 88)
+      const camPos = mid.clone().normalize().multiplyScalar(distance)
+      camPos.y += 16 + angularSpan * 14
+      desiredCam.copy(camPos)
+      cameraTarget.copy(mid.clone().multiplyScalar(0.12))
+      spherical.setFromVector3(camPos)
+      if (instant || reduced) {
+        camera.position.copy(desiredCam)
+        camera.lookAt(cameraTarget)
+      }
+    }
+
+    const clearRoute = () => {
+      while (routeGroup.children.length) {
+        const child = routeGroup.children.pop()!
+        routeGroup.remove(child)
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose()
+          ;(child.material as THREE.Material).dispose()
+        }
+      }
+      routeTube = null
+      routeGlow = null
+      fromMarker = null
+      toMarker = null
+    }
+
+    const setRoute = (from?: Airport, to?: Airport) => {
+      clearRoute()
+      resetContrail()
+      // Keep route + plane in the same unrotated frame while a hop is charted.
+      earthGroup.rotation.set(0, 0, 0)
+      if (!from || !to || from.code === to.code) {
+        plane.visible = false
+        return
+      }
+
+      const points = greatCircleVectors(from, to, coarse ? 96 : 160, 1.7)
+      const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.15)
+      routeGlow = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, points.length, 0.55, 8, false),
+        new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.18 }),
+      )
+      routeTube = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, points.length, 0.22, 8, false),
+        new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.95 }),
+      )
+      routeGroup.add(routeGlow)
+      routeGroup.add(routeTube)
+
+      fromMarker = markerMesh('#2F8F6B')
+      fromMarker.position.copy(airportToVector3(from, 2))
+      toMarker = markerMesh('#C45C4A')
+      toMarker.position.copy(airportToVector3(to, 2))
+      routeGroup.add(fromMarker)
+      routeGroup.add(toMarker)
+      plane.visible = true
+      frameRoute(from, to, true)
+    }
+
+    let lastContrailAt = 0
+    const placePlane = (from: Airport, to: Airport, t: number, nowMs: number) => {
+      const here = interpolateGreatCircle(from, to, t)
+      const ahead = interpolateGreatCircle(from, to, Math.min(1, t + 0.0035))
+      const pos = latLonToVector3(here.lat, here.lon, GLOBE_RADIUS, 2.6)
+      const next = latLonToVector3(ahead.lat, ahead.lon, GLOBE_RADIUS, 2.6)
+      plane.position.copy(pos)
+      const baseScale = coarse ? 1.45 : 1.2
+      // Landed: slightly larger plane; paused: hold steady scale.
+      const phaseBoost = phaseRef.current === 'landed' ? 1.12 : 1
+      plane.scale.setScalar(baseScale * phaseBoost)
+
+      const up = pos.clone().normalize()
+      const forward = next.clone().sub(pos).normalize()
+      if (forward.lengthSq() < 1e-8) return
+      const right = new THREE.Vector3().crossVectors(forward, up).normalize()
+      const trueUp = new THREE.Vector3().crossVectors(right, forward).normalize()
+      const basis = new THREE.Matrix4().makeBasis(forward, trueUp, right)
+      plane.quaternion.setFromRotationMatrix(basis)
+
+      if (phaseRef.current === 'flying' && nowMs - lastContrailAt > (coarse ? 90 : 55)) {
+        lastContrailAt = nowMs
+        pushContrail(pos)
+      } else if (phaseRef.current !== 'flying') {
+        contrail.visible = false
+      }
+    }
+
+    setRoute(fromRef.current, toRef.current)
+    if (fromRef.current && toRef.current && fromRef.current.code !== toRef.current.code) {
+      placePlane(fromRef.current, toRef.current, displayProgressRef.current, performance.now())
+    }
+
+    let routeKey = `${fromRef.current?.code ?? ''}:${toRef.current?.code ?? ''}`
+    let themeKey = themeRef.current
+    let raf = 0
+    let running = true
+    let lastFrame = performance.now()
+
+    const resize = () => {
+      const w = mount.clientWidth || window.innerWidth
+      const h = mount.clientHeight || window.innerHeight
+      camera.aspect = w / Math.max(h, 1)
+      camera.updateProjectionMatrix()
+      renderer.setSize(w, h, false)
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarsePointer() ? 1.5 : 2))
+    }
+    resize()
+    window.addEventListener('resize', resize)
+
+    const onPointerDown = (event: PointerEvent) => {
+      pointerId = event.pointerId
+      lastX = event.clientX
+      lastY = event.clientY
+      userOrbiting = true
+      mount.setPointerCapture(event.pointerId)
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      if (pointerId !== event.pointerId) return
+      const dx = event.clientX - lastX
+      const dy = event.clientY - lastY
+      lastX = event.clientX
+      lastY = event.clientY
+      const sens = coarse ? 0.0075 : 0.005
+      spherical.theta -= dx * sens
+      spherical.phi = Math.min(Math.PI - 0.2, Math.max(0.25, spherical.phi + dy * sens))
+      desiredCam.setFromSpherical(spherical)
+      orbitResumeAt = performance.now() + 2200
+    }
+    const onPointerUp = (event: PointerEvent) => {
+      if (pointerId !== event.pointerId) return
+      pointerId = null
+      userOrbiting = false
+      orbitResumeAt = performance.now() + 1800
+      try {
+        mount.releasePointerCapture(event.pointerId)
+      } catch {
+        /* ignore */
+      }
+    }
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      spherical.radius = Math.min(420, Math.max(170, spherical.radius + event.deltaY * 0.08))
+      desiredCam.setFromSpherical(spherical)
+      orbitResumeAt = performance.now() + 1600
+    }
+
+    mount.addEventListener('pointerdown', onPointerDown)
+    mount.addEventListener('pointermove', onPointerMove)
+    mount.addEventListener('pointerup', onPointerUp)
+    mount.addEventListener('pointercancel', onPointerUp)
+    mount.addEventListener('wheel', onWheel, { passive: false })
+
+    const tick = (now: number) => {
+      if (!running) return
+      const dt = Math.min(0.05, (now - lastFrame) / 1000)
+      lastFrame = now
+
+      if (document.visibilityState === 'hidden') {
+        raf = requestAnimationFrame(tick)
+        return
+      }
+
+      if (themeRef.current !== themeKey) {
+        themeKey = themeRef.current
+        applyTheme(themeKey)
+      }
+
+      const from = fromRef.current
+      const to = toRef.current
+      const nextKey = `${from?.code ?? ''}:${to?.code ?? ''}`
+      if (nextKey !== routeKey) {
+        routeKey = nextKey
+        setRoute(from, to)
+      }
+
+      const target = progressRef.current
+      let display = displayProgressRef.current
+      const phase = phaseRef.current
+      const flying = phase === 'flying'
+      // Slower ease while flying = cruise feel between timer ticks; snap on ready/landed.
+      if (reduced || !flying) {
+        display = flying ? display + (target - display) * 0.12 : target
+      } else {
+        display += (target - display) * Math.min(1, 0.026 + dt * 0.85)
+      }
+      if (Math.abs(target - display) < 0.00015) display = target
+      displayProgressRef.current = display
+
+      if (from && to && from.code !== to.code) {
+        placePlane(from, to, display, now)
+
+        // Soft marker pulse when landed — celebration without chrome clutter.
+        if (fromMarker && toMarker && phase === 'landed' && !reduced) {
+          const pulse = 1 + Math.sin(now * 0.004) * 0.12
+          fromMarker.scale.setScalar(pulse)
+          toMarker.scale.setScalar(pulse)
+        } else if (fromMarker && toMarker) {
+          fromMarker.scale.setScalar(1)
+          toMarker.scale.setScalar(1)
+        }
+
+        if (!reduced) {
+          const autoOk = !userOrbiting && now > orbitResumeAt && !pausedRef.current
+          if (autoOk) {
+            // Softly re-frame the hop; while flying, bias camera toward the plane.
+            if (flying) {
+              const here = interpolateGreatCircle(from, to, display)
+              const planeFocus = latLonToVector3(here.lat, here.lon, GLOBE_RADIUS)
+              const { mid, angularSpan } = routeFrame(from, to)
+              const blend = mid.clone().lerp(planeFocus, 0.58)
+              const distance = GLOBE_RADIUS + (coarse ? 140 : 122) + angularSpan * 85
+              const camPos = blend.clone().normalize().multiplyScalar(distance)
+              camPos.y += 20
+              desiredCam.lerp(camPos, 0.025)
+              cameraTarget.lerp(blend.multiplyScalar(0.14), 0.045)
+              spherical.setFromVector3(desiredCam)
+              // Very slight azimuthal drift — route stays fixed on the globe.
+              spherical.theta += 0.00012 * (dt / 0.016)
+              desiredCam.setFromSpherical(spherical)
+            } else {
+              frameRoute(from, to, false)
+            }
+          }
+          camera.position.lerp(desiredCam, userOrbiting ? 0.22 : 0.05)
+          camera.lookAt(cameraTarget)
+        } else {
+          // Reduced motion: keep a stable framed view, no drift.
+          camera.position.copy(desiredCam)
+          camera.lookAt(cameraTarget)
+        }
+      } else if (!reduced) {
+        if (!userOrbiting && now > orbitResumeAt) {
+          earthGroup.rotation.y += 0.00075 * (dt / 0.016)
+          desiredCam.set(0, 36, 270)
+        }
+        camera.position.lerp(desiredCam, 0.03)
+        camera.lookAt(0, 0, 0)
+      }
+
+      renderer.render(scene, camera)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+
+    return () => {
+      running = false
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', resize)
+      mount.removeEventListener('pointerdown', onPointerDown)
+      mount.removeEventListener('pointermove', onPointerMove)
+      mount.removeEventListener('pointerup', onPointerUp)
+      mount.removeEventListener('pointercancel', onPointerUp)
+      mount.removeEventListener('wheel', onWheel)
+      clearRoute()
+      renderer.dispose()
+      if (renderer.domElement.parentElement === mount) {
+        mount.removeChild(renderer.domElement)
+      }
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+          obj.geometry?.dispose?.()
+          const mat = obj.material
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+          else mat?.dispose?.()
+        }
+      })
+    }
+  }, [])
+
+  // Snap on phase changes (e.g. Fly → 0); never every timer tick while cruising (that kills easing).
+  const prevPhaseRef = useRef(phase)
+  useEffect(() => {
+    if (phase !== 'flying' || prevPhaseRef.current !== phase) {
+      displayProgressRef.current = planeProgress
+    }
+    prevPhaseRef.current = phase
+  }, [phase, planeProgress])
+
+  useEffect(() => {
+    fromRef.current = fromAirport
+    toRef.current = toAirport
+  }, [fromAirport, toAirport])
+
+  return (
+    <div
+      ref={mountRef}
+      className="focus-globe"
+      aria-hidden="true"
+      title="Drag to orbit · scroll to zoom"
+    />
+  )
+}
