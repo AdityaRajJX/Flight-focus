@@ -1,4 +1,4 @@
-/** Focus session length — flight remains the visual metaphor, not a multi-hour timer. */
+/** Focus session length — presets stay short; route option uses real block time. */
 
 export const FOCUS_DURATION_KEY = 'flight-focus-duration'
 
@@ -14,7 +14,7 @@ export const FOCUS_DURATION_OPTIONS: FocusDurationOption[] = [
   { id: '25', label: '25m', hint: 'Short hop' },
   { id: '50', label: '50m', hint: 'Standard' },
   { id: '90', label: '90m', hint: 'Long haul' },
-  { id: 'route', label: 'Route', hint: 'Scaled to distance' },
+  { id: 'route', label: 'Route', hint: 'Actual flight time' },
 ]
 
 const PRESET_SECONDS: Record<Exclude<FocusDurationId, 'route'>, number> = {
@@ -23,20 +23,17 @@ const PRESET_SECONDS: Record<Exclude<FocusDurationId, 'route'>, number> = {
   '90': 90 * 60,
 }
 
-/** Scale real cruise minutes into a usable focus band (about 1 focus minute per 6 flight minutes). */
-export function routeScaledFocusSeconds(realFlightSeconds: number): number {
+/** Route option runs the full estimated block time (no 20–90m focus clamp). */
+export function routeActualFocusSeconds(realFlightSeconds: number): number {
   if (!realFlightSeconds || realFlightSeconds <= 0) return 0
-  const realMinutes = realFlightSeconds / 60
-  const scaled = Math.round(realMinutes / 6)
-  const clamped = Math.min(90, Math.max(20, scaled))
-  return clamped * 60
+  return Math.max(0, Math.round(realFlightSeconds))
 }
 
 export function resolveFocusSeconds(
   durationId: FocusDurationId,
   realFlightSeconds: number,
 ): number {
-  if (durationId === 'route') return routeScaledFocusSeconds(realFlightSeconds)
+  if (durationId === 'route') return routeActualFocusSeconds(realFlightSeconds)
   return PRESET_SECONDS[durationId]
 }
 
@@ -58,6 +55,7 @@ export function persistFocusDuration(id: FocusDurationId): void {
   }
 }
 
+/** Format a duration as `25m` or `7h 30m` for chips and summaries. */
 export function formatFocusMinutes(totalSeconds: number): string {
   const mins = Math.max(0, Math.round(totalSeconds / 60))
   if (mins < 60) return `${mins}m`

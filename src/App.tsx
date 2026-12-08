@@ -25,7 +25,7 @@ import {
   resolveFocusSeconds,
   type FocusDurationId,
 } from './lib/focusDuration'
-import { CRUISE_SPEED_KMH, formatClock, haversineKm } from './lib/geo'
+import { estimateBlockSeconds, formatClock, haversineKm } from './lib/geo'
 import {
   persistRoutePrefs,
   pushRecentAirport,
@@ -88,9 +88,9 @@ function App() {
   }, [fromAirport, toAirport])
 
   const realFlightSeconds = useMemo(() => {
-    if (!distanceKm) return 0
-    return (distanceKm / CRUISE_SPEED_KMH) * 3600
-  }, [distanceKm])
+    if (!fromAirport || !toAirport || fromAirport.code === toAirport.code) return 0
+    return estimateBlockSeconds(fromAirport, toAirport)
+  }, [fromAirport, toAirport])
 
   const focusSeconds = useMemo(
     () => resolveFocusSeconds(durationId, realFlightSeconds),

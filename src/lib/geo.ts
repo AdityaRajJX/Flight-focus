@@ -1,6 +1,15 @@
 import type { Airport } from '../data/airports'
 
-export const CRUISE_SPEED_KMH = 860
+/**
+ * Block-time estimate constants (route “Actual flight time” option).
+ * - BLOCK_CRUISE_SPEED_KMH: typical long-haul jet cruise (~Mach 0.78–0.85).
+ * - BLOCK_OVERHEAD_MINUTES: taxi + climb + descent outside pure cruise.
+ * - MIN_BLOCK_MINUTES: floor so very short hops still get a sensible sector.
+ * - Rounding: nearest 5 minutes after overhead.
+ */
+export const BLOCK_CRUISE_SPEED_KMH = 830
+export const BLOCK_OVERHEAD_MINUTES = 30
+export const MIN_BLOCK_MINUTES = 45
 
 export const haversineKm = (a: Airport, b: Airport): number => {
   const toRad = (deg: number) => (deg * Math.PI) / 180
@@ -13,6 +22,106 @@ export const haversineKm = (a: Airport, b: Airport): number => {
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
   return 2 * 6371 * Math.asin(Math.sqrt(h))
+}
+
+/**
+ * Typical scheduled block times (minutes) for well-known pairs.
+ * Keys are order-independent ICAO pairs (`AAA|BBB` sorted; codes from airports.ts).
+ * Values are eastbound/westbound averages rounded to a practical published sector time.
+ */
+const TYPICAL_BLOCK_MINUTES: Record<string, number> = {
+  // Transatlantic
+  'EGLL|KJFK': 450, // LHR–JFK ~7h30
+  'EGLL|KIAD': 450, // LHR–IAD ~7h30
+  'EGLL|KBOS': 420, // LHR–BOS ~7h
+  'EGLL|KORD': 480, // LHR–ORD ~8h
+  'EGLL|KATL': 510, // LHR–ATL ~8h30
+  'EGLL|CYYZ': 465, // LHR–YYZ ~7h45
+  'EDDF|KJFK': 465, // FRA–JFK ~7h45
+  'EHAM|KJFK': 465, // AMS–JFK ~7h45
+  'KJFK|LFPG': 450, // JFK–CDG ~7h30
+  'KJFK|LEMD': 450, // JFK–MAD ~7h30
+  'KJFK|LIRF': 510, // JFK–FCO ~8h30
+  // US coasts
+  'KJFK|KLAX': 345, // JFK–LAX ~5h45 avg
+  'KJFK|KSFO': 360, // JFK–SFO ~6h
+  'KDEN|KJFK': 210, // DEN–JFK ~3h30
+  'KLAX|KORD': 240, // LAX–ORD ~4h
+  // Europe short / medium
+  'EGLL|EHAM': 75, // LHR–AMS ~1h15
+  'EGLL|EDDF': 90, // LHR–FRA ~1h30
+  'EGLL|LFPG': 80, // LHR–CDG ~1h20
+  'EGLL|LEMD': 150, // LHR–MAD ~2h30
+  'EGLL|LIRF': 150, // LHR–FCO ~2h30
+  // UK / Middle East / South Asia
+  'EGLL|OMDB': 420, // LHR–DXB ~7h
+  'EGLL|OTHH': 405, // LHR–DOH ~6h45
+  'EGLL|VIDP': 510, // LHR–DEL ~8h30
+  'OMDB|VIDP': 210, // DXB–DEL ~3h30
+  'KJFK|OMDB': 750, // JFK–DXB ~12h30
+  'KLAX|OMDB': 960, // LAX–DXB ~16h
+  'OMDB|WSSS': 450, // DXB–SIN ~7h30
+  // Long Pacific / Asia
+  'EGLL|KLAX': 660, // LHR–LAX ~11h
+  'EGLL|KSFO': 630, // LHR–SFO ~10h30
+  'EGLL|KSEA': 600, // LHR–SEA ~10h
+  'EGLL|RJAA': 720, // LHR–NRT ~12h
+  'EGLL|RJTT': 720, // LHR–HND ~12h
+  'EGLL|VHHH': 720, // LHR–HKG ~12h
+  'EGLL|WSSS': 780, // LHR–SIN ~13h
+  'EGLL|VTBS': 690, // LHR–BKK ~11h30
+  'EGLL|WMKK': 780, // LHR–KUL ~13h
+  'EGLL|YSSY': 1290, // LHR–SYD nonstop ~21h30
+  'KJFK|RJAA': 840, // JFK–NRT ~14h
+  'KJFK|ZBAA': 810, // JFK–PEK ~13h30
+  'KJFK|ZSPD': 870, // JFK–PVG ~14h30
+  'KLAX|RJAA': 660, // LAX–NRT ~11h
+  'KLAX|RJTT': 660, // LAX–HND ~11h
+  'KLAX|RKSI': 660, // LAX–ICN ~11h
+  'KLAX|YSSY': 885, // LAX–SYD ~14h45
+  'KLAX|NZAA': 750, // LAX–AKL ~12h30
+  'KSFO|RJAA': 630, // SFO–NRT ~10h30
+  'KSFO|VHHH': 840, // SFO–HKG ~14h
+  'KSFO|YSSY': 870, // SFO–SYD ~14h30
+  'RJTT|VHHH': 225, // HND–HKG ~3h45
+  'RJTT|WSSS': 390, // HND–SIN ~6h30
+  'VHHH|WSSS': 225, // HKG–SIN ~3h45
+  'VHHH|ZBAA': 195, // HKG–PEK ~3h15
+  'WSSS|YSSY': 465, // SIN–SYD ~7h45
+  'NZAA|YSSY': 180, // AKL–SYD ~3h
+  // Southern / Latin corridors
+  'EGLL|FAOR': 660, // LHR–JNB ~11h
+  'KJFK|SBGR': 585, // JFK–GRU ~9h45
+  'LFPG|SBGR': 660, // CDG–GRU ~11h
+  'KJFK|MMMX': 300, // JFK–MEX ~5h
+  'KJFK|SAEZ': 660, // JFK–EZE ~11h
+  'LEMD|SCEL': 780, // MAD–SCL ~13h
+}
+
+const pairKey = (a: string, b: string): string => [a, b].sort().join('|')
+
+/** Look up a typical block time (seconds) if the pair is in the table. */
+export const typicalBlockSeconds = (fromCode: string, toCode: string): number | null => {
+  const minutes = TYPICAL_BLOCK_MINUTES[pairKey(fromCode, toCode)]
+  return minutes == null ? null : minutes * 60
+}
+
+/**
+ * Real-world-ish block time for a city pair (seconds).
+ * Uses the typical table when present; otherwise
+ * distance / BLOCK_CRUISE_SPEED_KMH + BLOCK_OVERHEAD_MINUTES, floored and rounded.
+ */
+export const estimateBlockSeconds = (from: Airport, to: Airport): number => {
+  if (from.code === to.code) return 0
+  const known = typicalBlockSeconds(from.code, to.code)
+  if (known != null) return known
+
+  const distanceKm = haversineKm(from, to)
+  const cruiseMinutes = (distanceKm / BLOCK_CRUISE_SPEED_KMH) * 60
+  const raw = cruiseMinutes + BLOCK_OVERHEAD_MINUTES
+  const rounded = Math.round(raw / 5) * 5
+  const minutes = Math.max(MIN_BLOCK_MINUTES, rounded)
+  return minutes * 60
 }
 
 /** Great-circle interpolation (fraction 0..1) for map plane motion. */
