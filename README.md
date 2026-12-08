@@ -54,7 +54,7 @@ npm run preview
 
 ## Stack
 
-React 18 · TypeScript · Vite 5 · Three.js · Leaflet (fallback) · Web Audio API
+React 18 · TypeScript · Vite 5 · Three.js · Leaflet (fallback) · Web Audio API · Capacitor 6 (Android) · PWA shell
 
 ## Airport data
 
@@ -63,11 +63,26 @@ Major hubs / international / primary city airports — not every airstrip.
 - Module: `src/data/airports.ts`
 - Regenerator: `node scripts/build-airports.mjs [path-to-csv]`
 
+## PWA & Android
+
+- **PWA** — `public/manifest.webmanifest`, icons, offline-shell service worker (`public/sw.js`)
+- **Privacy** — `public/privacy.html` (localStorage only; no backend)
+- **Android** — Capacitor app id `com.flightfocus.app`
+
+```bash
+npm run cap:sync   # build web + sync into android/
+npm run cap:open   # Android Studio
+```
+
+Release AAB / keystore steps: [`docs/android-release.md`](./docs/android-release.md)  
+Play Store owner checklist: [`docs/play-store-checklist.md`](./docs/play-store-checklist.md)
+
 ## Attribution
 
 - **Earth textures** — Blue Marble / topology / night-lights samples via [three-globe](https://github.com/vasturiano/three-globe) examples on jsDelivr (NASA Black Marble–style emissive on dark theme only; procedural fallback if the CDN is unreachable)
 - **Map fallback** — © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors when the Leaflet module is mounted
 - **Fonts** — [Syne](https://fonts.google.com/specimen/Syne) & [Figtree](https://fonts.google.com/specimen/Figtree) via Google Fonts
+- **Plane model** — `public/models/plane.glb` (confirm author license/attribution before a public store listing)
 
 ## Deploy (GitHub Pages)
 

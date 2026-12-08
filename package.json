@@ -21,9 +21,17 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cap:sync": "npm run build && npx cap sync android",
+    "cap:open": "npx cap open android",
+    "android:sync": "npm run cap:sync",
+    "shots:mobile": "npm run build && node scripts/mobile-shots.mjs"
   },
   "dependencies": {
+    "@capacitor/app": "^6.0.3",
+    "@capacitor/core": "^6.2.4",
+    "@capacitor/splash-screen": "^6.0.4",
+    "@capacitor/status-bar": "^6.0.3",
     "@types/leaflet": "^1.9.21",
     "leaflet": "^1.9.4",
     "react": "^18.3.1",
@@ -31,6 +39,8 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/cli": "^6.2.4",
     "@eslint/js": "^9.9.0",
     "@types/node": "^26.6.11",
     "@types/react": "^18.3.3",

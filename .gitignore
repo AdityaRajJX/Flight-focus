@@ -21,6 +21,23 @@ dist-ssr
 .env.*
 !.env.example
 
+# Android / Capacitor signing — never commit keystores or passwords
+*.jks
+*.keystore
+keystore.properties
+android/key.properties
+android/app/release/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json

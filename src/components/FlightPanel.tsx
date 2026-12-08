@@ -116,6 +116,7 @@ export function FlightPanel({
   if (phase === 'landed') {
     return (
       <section className="control-panel glass-enter control-panel--landed" aria-label="Flight focus controls">
+        <div className="sheet-handle" aria-hidden="true" />
         {restoredBanner ? (
           <div className="session-banner" role="status">
             <span>{COPY.restoredLanded}</span>
@@ -147,6 +148,7 @@ export function FlightPanel({
         } ${isPaused ? 'control-panel--paused' : ''}`}
         aria-label="Flight focus controls"
       >
+        <div className="sheet-handle" aria-hidden="true" />
         {restoredBanner ? (
           <div className="session-banner" role="status">
             <span>{isPaused ? COPY.restoredPaused : COPY.restoredActive}</span>
@@ -246,6 +248,7 @@ export function FlightPanel({
 
   return (
     <section className="control-panel glass-enter" aria-label="Flight focus controls">
+      <div className="sheet-handle" aria-hidden="true" />
       {restoredBanner ? (
         <div className="session-banner" role="status">
           <span>{COPY.restoredActive}</span>

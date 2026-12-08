@@ -50,6 +50,26 @@ function isCoarsePointer(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 }
 
+/** Phones / low RAM / few cores — lighter globe so the UI stays smooth. */
+function isLowEndDevice(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  const cores = navigator.hardwareConcurrency ?? 8
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+    ?.saveData
+  if (saveData) return true
+  if (typeof mem === 'number' && mem <= 4) return true
+  if (isCoarsePointer() && cores <= 4) return true
+  return false
+}
+
+function maxPixelRatio(coarse: boolean, lowEnd: boolean): number {
+  const dpr = window.devicePixelRatio || 1
+  if (lowEnd) return Math.min(dpr, 1.25)
+  if (coarse) return Math.min(dpr, 1.5)
+  return Math.min(dpr, 2)
+}
+
 function createProceduralEarthTexture(dark: boolean): THREE.CanvasTexture {
   const size = 512
   const canvas = document.createElement('canvas')
@@ -308,23 +328,26 @@ export function FocusGlobe({
 
     const reduced = prefersReducedMotion()
     const coarse = isCoarsePointer()
+    const lowEnd = isLowEndDevice()
+    const lite = coarse || lowEnd
     let dark = themeRef.current === 'dark'
     let accent = dark ? '#E8A35A' : '#C4783A'
+    let pageVisible = document.visibilityState !== 'hidden'
 
     const scene = new THREE.Scene()
     const space = spaceBackdrop(dark)
     scene.background = new THREE.Color(space.bg)
     scene.fog = new THREE.FogExp2(space.bg, space.fogDensity)
 
-    const camera = new THREE.PerspectiveCamera(coarse ? 46 : 40, 1, 0.1, 2000)
+    const camera = new THREE.PerspectiveCamera(lite ? 46 : 40, 1, 0.1, 2000)
     camera.position.set(0, 36, 270)
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !coarse,
+      antialias: !lite,
       alpha: false,
-      powerPreference: 'high-performance',
+      powerPreference: lowEnd ? 'low-power' : 'high-performance',
     })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2))
+    renderer.setPixelRatio(maxPixelRatio(coarse, lowEnd))
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = dark ? 1.1 : 1.14
@@ -348,7 +371,7 @@ export function FocusGlobe({
     scene.add(rim)
     if (dark) renderer.toneMappingExposure = 1.02
 
-    const stars = createStarfield(dark, coarse)
+    const stars = createStarfield(dark, lite)
     scene.add(stars)
 
     const earthGroup = new THREE.Group()
@@ -361,7 +384,7 @@ export function FocusGlobe({
       emissive: '#000000',
       emissiveIntensity: 0,
     })
-    const sphereSegs = coarse ? 48 : 72
+    const sphereSegs = lowEnd ? 36 : lite ? 48 : 72
     const earth = new THREE.Mesh(new THREE.SphereGeometry(GLOBE_RADIUS, sphereSegs, sphereSegs), earthMat)
     earthGroup.add(earth)
 
@@ -378,12 +401,13 @@ export function FocusGlobe({
       earthMat.emissiveMap = nightLightsTex
       earthMat.emissive.set('#ffffff')
       // Warm city glow without washing the Blue Marble albedo.
-      earthMat.emissiveIntensity = coarse ? 1.35 : 1.55
+      earthMat.emissiveIntensity = lite ? 1.35 : 1.55
       earthMat.needsUpdate = true
     }
 
+    const atmoSegs = lowEnd ? 24 : lite ? 32 : 48
     const atmosphere = new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS * 1.045, coarse ? 32 : 48, coarse ? 32 : 48),
+      new THREE.SphereGeometry(GLOBE_RADIUS * 1.045, atmoSegs, atmoSegs),
       new THREE.MeshBasicMaterial({
         color: dark ? '#5b8fb8' : '#7eb0d0',
         transparent: true,
@@ -395,16 +419,20 @@ export function FocusGlobe({
     earthGroup.add(atmosphere)
 
     // Soft limb glow — reads as atmosphere edge without a second shader pass.
-    const limb = new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS * 1.018, coarse ? 32 : 48, coarse ? 32 : 48),
-      new THREE.MeshBasicMaterial({
-        color: dark ? '#8eb8d8' : '#a8cce4',
-        transparent: true,
-        opacity: dark ? 0.08 : 0.09,
-        depthWrite: false,
-      }),
-    )
-    earthGroup.add(limb)
+    // Skip on low-end — atmosphere shell already reads as limb.
+    let limb: THREE.Mesh | null = null
+    if (!lowEnd) {
+      limb = new THREE.Mesh(
+        new THREE.SphereGeometry(GLOBE_RADIUS * 1.018, atmoSegs, atmoSegs),
+        new THREE.MeshBasicMaterial({
+          color: dark ? '#8eb8d8' : '#a8cce4',
+          transparent: true,
+          opacity: dark ? 0.08 : 0.09,
+          depthWrite: false,
+        }),
+      )
+      earthGroup.add(limb)
+    }
 
     renderer.domElement.style.opacity = '0'
     renderer.domElement.style.transition = reduced ? 'none' : 'opacity 0.7s ease'
@@ -432,18 +460,20 @@ export function FocusGlobe({
         revealGlobe()
       },
     )
-    loader.load(
-      EARTH_BUMP_URL,
-      (bump) => {
-        earthMat.bumpMap = bump
-        earthMat.bumpScale = dark ? 1.7 : 1.45
-        earthMat.needsUpdate = true
-      },
-      undefined,
-      () => {
-        /* optional */
-      },
-    )
+    if (!lowEnd) {
+      loader.load(
+        EARTH_BUMP_URL,
+        (bump) => {
+          earthMat.bumpMap = bump
+          earthMat.bumpScale = dark ? 1.7 : 1.45
+          earthMat.needsUpdate = true
+        },
+        undefined,
+        () => {
+          /* optional */
+        },
+      )
+    }
     const bindNight = (tex: THREE.Texture) => {
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
@@ -556,8 +586,10 @@ export function FocusGlobe({
       starMat.size = dark ? 1.25 : 1.05
       ;(atmosphere.material as THREE.MeshBasicMaterial).color.set(dark ? '#5b8fb8' : '#7eb0d0')
       ;(atmosphere.material as THREE.MeshBasicMaterial).opacity = dark ? 0.16 : 0.14
-      ;(limb.material as THREE.MeshBasicMaterial).color.set(dark ? '#8eb8d8' : '#a8cce4')
-      ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.09
+      if (limb) {
+        ;(limb.material as THREE.MeshBasicMaterial).color.set(dark ? '#8eb8d8' : '#a8cce4')
+        ;(limb.material as THREE.MeshBasicMaterial).opacity = dark ? 0.08 : 0.09
+      }
       if (earthMat.bumpMap) earthMat.bumpScale = dark ? 1.7 : 1.45
       applyCityLights(dark)
       // Procedural plane follows theme accent; custom GLB keeps authored materials.
@@ -578,7 +610,7 @@ export function FocusGlobe({
 
     const frameRoute = (from: Airport, to: Airport, instant = false) => {
       const { mid, angularSpan } = routeFrame(from, to)
-      const distance = GLOBE_RADIUS + (coarse ? 135 : 118) + angularSpan * (coarse ? 100 : 88)
+      const distance = GLOBE_RADIUS + (lite ? 135 : 118) + angularSpan * (lite ? 100 : 88)
       const camPos = mid.clone().normalize().multiplyScalar(distance)
       camPos.y += 16 + angularSpan * 14
       desiredCam.copy(camPos)
@@ -615,14 +647,15 @@ export function FocusGlobe({
         return
       }
 
-      const points = greatCircleVectors(from, to, coarse ? 96 : 160, 1.7)
+      const points = greatCircleVectors(from, to, lowEnd ? 64 : lite ? 96 : 160, 1.7)
       const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.15)
+      const tubeRadial = lowEnd ? 5 : 8
       routeGlow = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, points.length, 0.55, 8, false),
+        new THREE.TubeGeometry(curve, points.length, 0.55, tubeRadial, false),
         new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.18 }),
       )
       routeTube = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, points.length, 0.22, 8, false),
+        new THREE.TubeGeometry(curve, points.length, 0.22, tubeRadial, false),
         new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.95 }),
       )
       routeGroup.add(routeGlow)
@@ -645,7 +678,7 @@ export function FocusGlobe({
       const pos = latLonToVector3(here.lat, here.lon, GLOBE_RADIUS, 2.6)
       const next = latLonToVector3(ahead.lat, ahead.lon, GLOBE_RADIUS, 2.6)
       plane.position.copy(pos)
-      const baseScale = coarse ? 1.45 : 1.2
+      const baseScale = lite ? 1.45 : 1.2
       // Landed: slightly larger plane; paused: hold steady scale.
       const phaseBoost = phaseRef.current === 'landed' ? 1.12 : 1
       plane.scale.setScalar(baseScale * phaseBoost)
@@ -658,7 +691,7 @@ export function FocusGlobe({
       const basis = new THREE.Matrix4().makeBasis(forward, trueUp, right)
       plane.quaternion.setFromRotationMatrix(basis)
 
-      if (phaseRef.current === 'flying' && nowMs - lastContrailAt > (coarse ? 90 : 55)) {
+      if (phaseRef.current === 'flying' && nowMs - lastContrailAt > (lite ? 90 : 55)) {
         lastContrailAt = nowMs
         pushContrail(pos)
       } else if (phaseRef.current !== 'flying') {
@@ -682,10 +715,13 @@ export function FocusGlobe({
       camera.aspect = w / Math.max(h, 1)
       camera.updateProjectionMatrix()
       renderer.setSize(w, h, false)
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarsePointer() ? 1.5 : 2))
+      renderer.setPixelRatio(maxPixelRatio(isCoarsePointer(), isLowEndDevice()))
     }
     resize()
     window.addEventListener('resize', resize)
+    // Mobile URL bar show/hide changes visual viewport without always firing window resize.
+    const vv = window.visualViewport
+    vv?.addEventListener('resize', resize)
 
     const onPointerDown = (event: PointerEvent) => {
       pointerId = event.pointerId
@@ -731,15 +767,26 @@ export function FocusGlobe({
     mount.addEventListener('pointercancel', onPointerUp)
     mount.addEventListener('wheel', onWheel, { passive: false })
 
+    const scheduleTick = () => {
+      if (!running || !pageVisible) return
+      raf = requestAnimationFrame(tick)
+    }
+
+    const onVisibility = () => {
+      pageVisible = document.visibilityState !== 'hidden'
+      if (pageVisible) {
+        lastFrame = performance.now()
+        scheduleTick()
+      } else {
+        cancelAnimationFrame(raf)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     const tick = (now: number) => {
-      if (!running) return
+      if (!running || !pageVisible) return
       const dt = Math.min(0.05, (now - lastFrame) / 1000)
       lastFrame = now
-
-      if (document.visibilityState === 'hidden') {
-        raf = requestAnimationFrame(tick)
-        return
-      }
 
       if (themeRef.current !== themeKey) {
         themeKey = themeRef.current
@@ -789,7 +836,7 @@ export function FocusGlobe({
               const planeFocus = latLonToVector3(here.lat, here.lon, GLOBE_RADIUS)
               const { mid, angularSpan } = routeFrame(from, to)
               const blend = mid.clone().lerp(planeFocus, 0.58)
-              const distance = GLOBE_RADIUS + (coarse ? 140 : 122) + angularSpan * 85
+              const distance = GLOBE_RADIUS + (lite ? 140 : 122) + angularSpan * 85
               const camPos = blend.clone().normalize().multiplyScalar(distance)
               camPos.y += 20
               desiredCam.lerp(camPos, 0.025)
@@ -819,14 +866,16 @@ export function FocusGlobe({
       }
 
       renderer.render(scene, camera)
-      raf = requestAnimationFrame(tick)
+      scheduleTick()
     }
-    raf = requestAnimationFrame(tick)
+    scheduleTick()
 
     return () => {
       running = false
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
+      vv?.removeEventListener('resize', resize)
+      document.removeEventListener('visibilitychange', onVisibility)
       mount.removeEventListener('pointerdown', onPointerDown)
       mount.removeEventListener('pointermove', onPointerMove)
       mount.removeEventListener('pointerup', onPointerUp)

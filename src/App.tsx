@@ -1,4 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { StatusBar, Style } from '@capacitor/status-bar'
 import {
   AIRPORT_COUNTRIES,
   AIRPORTS,
@@ -66,6 +68,13 @@ function App() {
   })
 
   const { effectiveTheme, themePreference, themeCycleLabel, cycleTheme } = theme
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    const dark = effectiveTheme === 'dark'
+    void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {})
+    void StatusBar.setBackgroundColor({ color: dark ? '#0b1118' : '#b8c6d4' }).catch(() => {})
+  }, [effectiveTheme])
 
   const fromOptions = useMemo(() => airportsForCountry(fromCountry), [fromCountry])
   const toOptions = useMemo(() => airportsForCountry(toCountry), [toCountry])

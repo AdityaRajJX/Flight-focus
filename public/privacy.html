@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b1118" />
+    <title>Privacy Policy — Flight Focus</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: #14202b;
+        --soft: rgba(20, 32, 43, 0.72);
+        --bg: #d7e0e8;
+        --panel: rgba(248, 250, 252, 0.92);
+        --accent: #c4783a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ink: #eef3f7;
+          --soft: rgba(238, 243, 247, 0.72);
+          --bg: #0b1118;
+          --panel: rgba(18, 26, 34, 0.92);
+          --accent: #e8a35a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(100% 70% at 50% -5%, rgba(70, 90, 110, 0.28), transparent 50%),
+          var(--bg);
+        line-height: 1.55;
+        padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+          max(32px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      }
+      main {
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 28px 24px;
+        border-radius: 20px;
+        background: var(--panel);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(1.6rem, 4vw, 2rem);
+        letter-spacing: -0.03em;
+      }
+      .meta {
+        margin: 0 0 24px;
+        color: var(--soft);
+        font-size: 0.9rem;
+      }
+      h2 {
+        margin: 1.4em 0 0.45em;
+        font-size: 1.05rem;
+      }
+      p,
+      ul {
+        margin: 0 0 0.85em;
+        color: var(--soft);
+      }
+      a {
+        color: var(--accent);
+      }
+      .back {
+        display: inline-block;
+        margin-bottom: 18px;
+        font-weight: 650;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="/">← Flight Focus</a>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Last updated: 8 December 2026 · Effective for Flight Focus (web &amp; Android)</p>
+
+      <p>
+        Flight Focus is a local focus timer with a 3D globe. It does
+        <strong>not</strong> have a backend account system and does
+        <strong>not</strong> sell personal data.
+      </p>
+
+      <h2>What we store on your device</h2>
+      <p>Preferences and session state stay in your browser or app storage (typically <code>localStorage</code>), including:</p>
+      <ul>
+        <li>Theme preference (light / dark / system)</li>
+        <li>Cabin noise volume and on/off preference</li>
+        <li>Focus duration preset</li>
+        <li>Last charted route (airports / countries)</li>
+        <li>Favorite and recent airports / routes</li>
+        <li>Soft in-progress session resume data while a flight is active</li>
+      </ul>
+      <p>Clearing site data or uninstalling the app removes this information.</p>
+
+      <h2>What we do not collect</h2>
+      <ul>
+        <li>No accounts, emails, or phone numbers</li>
+        <li>No analytics or advertising SDKs in the open-source app shell</li>
+        <li>No server-side logs of your routes or focus sessions</li>
+      </ul>
+
+      <h2>Network requests</h2>
+      <p>
+        The app may load Earth textures (and, if the 2D map fallback is mounted, OpenStreetMap tiles)
+        from public CDNs so the globe can render. Those requests go to third-party hosts and are
+        subject to their own privacy practices. Offline / blocked CDN cases fall back to procedural
+        textures when possible.
+      </p>
+
+      <h2>Permissions (Android)</h2>
+      <p>
+        Flight Focus does not require camera, microphone, location, contacts, or storage access for
+        its core focus ritual. Cabin noise is generated on-device with the Web Audio API.
+      </p>
+
+      <h2>Children</h2>
+      <p>
+        The app is a general productivity tool and does not knowingly collect personal information
+        from children.
+      </p>
+
+      <h2>Changes</h2>
+      <p>
+        If this policy changes in a material way, the “Last updated” date above will change. Keep
+        using the app only if you agree with the current policy.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        For privacy questions about a build you distribute, contact the publisher listed on the
+        Play Store listing or the repository owner of the Flight Focus project you installed.
+      </p>
+    </main>
+  </body>
+</html>
