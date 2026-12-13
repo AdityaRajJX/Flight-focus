@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "A focus ritual with a 3D globe: pick two airports, chart a great-circle corridor, and fly a timed session with optional cabin noise.",
+  "author": "AdityaRajJX <rinkisinghrr118@gmail.com>",
   "type": "module",
   "license": "MIT",
   "keywords": [
